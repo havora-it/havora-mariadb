@@ -1,0 +1,12 @@
+havora-mariadb (0.1.0) unstable; urgency=medium
+
+  * Gemeinsames MariaDB 11.8 als eigenes Modul mariadb (ADR 0030):
+    Container havora-mariadb (Image havora-mariadb/mariadb:11.8, nur
+    127.0.0.1:3306) des Dienstnutzers hv-mariadb, nur solange ein aktives
+    Modul eine Datenbank mit engine mariadb nennt (havora-core >= 0.30.0).
+    Je Datenbank eigener Nutzer mit allen Rechten nur auf seine Datenbank;
+    Nutzer ohne Eintrag werden gesperrt (ACCOUNT LOCK), Daten bleiben.
+    Dataset mariadb/data (recordsize 16K, ohne doublewrite), Dienst
+    „MariaDB“ in havora status.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 02 Nov 2026 20:00:00 +0100

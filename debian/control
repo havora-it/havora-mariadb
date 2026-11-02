@@ -1,0 +1,24 @@
+Source: havora-mariadb
+Section: admin
+Priority: optional
+Maintainer: Thorsten Spille <thorsten.spille@gmail.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Homepage: https://code.bashclub.org/freehold-office/freehold-mariadb
+Vcs-Git: https://code.bashclub.org/freehold-office/freehold-mariadb.git
+Vcs-Browser: https://code.bashclub.org/freehold-office/freehold-mariadb
+Rules-Requires-Root: no
+
+Package: havora-mariadb
+Architecture: all
+Depends: havora-core (>= 0.30.0), havora-host (>= 0.5.0), podman, python3, ${misc:Depends}
+Description: Havora Workspace – gemeinsames MariaDB
+ Gemeinsames MariaDB für Module, die kein PostgreSQL können (mailpiler,
+ später EGroupware), rootless im Container des Dienstnutzers hv-mariadb,
+ nur auf 127.0.0.1.
+ .
+ Modul mariadb für havora: je Anwendung eigene Datenbank und eigener
+ Nutzer mit eigenem Passwort (module.yaml: databases mit engine mariadb),
+ kein Zugriff auf fremde Datenbanken, Datenverzeichnis auf eigenem Dataset
+ (recordsize 16K). Läuft nur, solange ein aktives Modul eine Datenbank
+ nennt.

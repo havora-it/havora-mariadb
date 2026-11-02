@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "mariadb": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "description": "Gemeinsames MariaDB (havora-mariadb). Datenbanken legen die Module selbst an (module.yaml: databases mit engine mariadb); hier nur Grenzen.",
+      "properties": {
+        "max_connections": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 1000,
+          "default": 100,
+          "description": "Höchstzahl gleichzeitiger Verbindungen aller Module zusammen"
+        },
+        "innodb_buffer_pool_size": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(M|G)$",
+          "default": "128M",
+          "description": "Puffer von InnoDB im RAM; der ZFS-ARC puffert zusätzlich. Muss deutlich unter MemoryHigh der Unit (384M) bleiben"
+        }
+      }
+    }
+  }
+}

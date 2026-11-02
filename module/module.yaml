@@ -1,0 +1,52 @@
+# Gemeinsames MariaDB (Paket havora-mariadb, ADR 0030) für Anwendungen, die
+# kein PostgreSQL können (mailpiler, später EGroupware): rootless im
+# Container havora-mariadb des Dienstnutzers hv-mariadb, nur auf
+# 127.0.0.1:3306, und nur, solange ein aktives Modul eine Datenbank mit
+# engine: mariadb nennt (module.yaml: databases, havora-core >= 0.30.0).
+# Je Eintrag eigene Datenbank und eigener Nutzer mit dem Passwort
+# db_<name> (scripts/accounts im Container, beim Start und beim Neuladen,
+# jeweils bevor der Dienst als bereit gilt).
+name: mariadb
+package: havora-mariadb
+# Aktiv, sobald das Paket installiert ist (Abhängigkeit eines Moduls); der
+# Container läuft trotzdem nur mit Datenbanken (mariadb_databases)
+tier: base
+user: hv-mariadb
+datasets:
+  # Home: Umgebung, Konfiguration, Liste der Datenbanken, Podman-Speicher
+  - name: mariadb
+  # Datenverzeichnis (/var/lib/mysql im Container, darin db/): InnoDB-Seiten
+  # zu 16K, kleine zufällige Schreibzugriffe
+  - name: mariadb/data
+    properties: {recordsize: 16K}
+requires: [host]
+secrets:
+  # root (nur im Container, für den Abgleich der Nutzer)
+  - {name: mariadb_root, type: password}
+healthchecks: [havora-mariadb]
+status_checks:
+  # MariaDB erreichbar, Nutzer und Datenbanken der Module angelegt
+  - run: bin/status
+files:
+  # Passwort von root für die Einrichtung des leeren Datenverzeichnisses
+  # und den Abgleich (0600); die Umgebung liest Podman nur beim Start
+  - template: mariadb.env.j2
+    dest: "{{ home }}/mariadb.env"
+    mode: "0600"
+    owner: hv-mariadb
+    when: "mariadb_databases"
+    reload: [havora-mariadb.service]
+    restart: true
+  # Datenbanken aller aktiven Module mit Passwort. Jede Änderung lädt
+  # havora-mariadb neu (ExecReload: Abgleich ohne Neustart), bevor spätere
+  # Module starten. Verzeichnis statt Datei eingebunden: apply ersetzt die
+  # Datei, eine eingebundene Datei bliebe alt
+  - template: databases.j2
+    dest: "{{ home }}/accounts/databases"
+    mode: "0600"
+    owner: hv-mariadb
+    when: "mariadb_databases"
+    reload: [havora-mariadb.service]
+quadlets:
+  - file: havora-mariadb.container
+    when: "mariadb_databases"
