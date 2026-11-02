@@ -1,0 +1,9 @@
+# Von havora verwaltet (Modul mariadb) – nicht von Hand ändern.
+# Datenbanken der aktiven Module (module.yaml: databases mit engine
+# mariadb) mit dem Passwort ihres Nutzers; liest havora-mariadb-accounts
+# (scripts/accounts). Nutzer ohne Eintrag sperrt es (ACCOUNT LOCK), Daten
+# bleiben. Enthält Secrets (0600).
+{% for db in mariadb_databases -%}
+# Modul {{ db.module }}
+{{ db.name }} {{ secret(db.secret) }}
+{% endfor -%}

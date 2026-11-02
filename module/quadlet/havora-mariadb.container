@@ -1,0 +1,73 @@
+{%- set m = config.mariadb -%}
+# Gemeinsames MariaDB, nur solange ein aktives Modul eine Datenbank mit
+# engine: mariadb nennt. Nur auf 127.0.0.1:3306; Module erreichen es aus
+# ihren Containern über 169.254.1.3 (pasta, --map-host-loopback) mit eigenem
+# Nutzer und Passwort, der nur seine Datenbank sieht.
+[Unit]
+Description=Havora: Gemeinsames MariaDB
+After=network-online.target
+# Nur mit eingehängtem Datenverzeichnis (mariadb/data)
+ConditionPathIsMountPoint=%h/data
+
+[Container]
+Image=registry.havora-it.de/havora-mariadb/mariadb:11.8
+ContainerName=havora-mariadb
+PublishPort=127.0.0.1:3306:3306/tcp
+# MariaDB läuft als UID 999 des Images (ein subuid von hv-mariadb), der
+# Entrypoint richtet ohne root ein (kein gosu, keine Capabilities). Das
+# Dataset bleibt hv-mariadb; nur das Datenverzeichnis db/ darin gehört 999
+# (ExecStartPre)
+User=999:999
+Volume=%h/data/db:/var/lib/mysql
+EnvironmentFile=%h/mariadb.env
+# Liste der Datenbanken (0600 hv-mariadb) und Abgleich (scripts/accounts)
+Volume=%h/accounts:/etc/havora:ro
+Volume=/usr/share/havora/modules/mariadb/scripts/accounts:/usr/local/sbin/havora-mariadb-accounts:ro
+Environment=TZ={{ config.customer.timezone }}
+# Systemtabellen nach einem Wechsel der Version selbst aktualisieren
+# (mariadb-upgrade im Entrypoint); Zeitzonen-Tabellen braucht kein Modul
+Environment=MARIADB_AUTO_UPGRADE=1
+Environment=MARIADB_INITDB_SKIP_TZINFO=1
+# Einstellungen als Argumente statt conf.d: das Home (0750 hv-mariadb) ist
+# für UID 999 nicht lesbar. recordsize 16K wie die InnoDB-Seiten, ZFS
+# schreibt atomar: doppeltes Schreiben unnötig. Jede Transaktion auf der
+# Platte (flush_log_at_trx_commit=1): ein ZFS-Snapshot ist absturzkonsistent
+Exec=--character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --bind-address=0.0.0.0 --skip-name-resolve --max-connections={{ m.max_connections }} --innodb-buffer-pool-size={{ m.innodb_buffer_pool_size }} --innodb-flush-log-at-trx-commit=1 --innodb-doublewrite=0 --innodb-log-file-size=64M
+ReadOnly=true
+Tmpfs=/run/mysqld
+Tmpfs=/tmp
+NoNewPrivileges=true
+DropCapability=all
+LogDriver=journald
+LogOpt=tag=mariadb
+# Nutzer healthcheck@localhost legt der Entrypoint bei der Einrichtung an
+# (.my-healthcheck.cnf im Datenverzeichnis)
+HealthCmd=healthcheck.sh --connect --innodb_initialized
+HealthInterval=30s
+HealthTimeout=10s
+HealthStartPeriod=120s
+HealthRetries=3
+Notify=healthy
+HealthOnFailure=kill
+AutoUpdate=registry
+
+[Service]
+# Datenverzeichnis für UID 999; das Dataset selbst darf 999 nur
+# durchqueren (0751)
+ExecStartPre=/bin/sh -c 'chmod 0751 %h/data && podman unshare install -d -o 999 -g 999 -m 0700 %h/data/db'
+# Nutzer und Datenbanken der Module abgleichen, bevor der Dienst als bereit
+# gilt (nach healthy), und beim Neuladen (geänderte Liste, ohne Neustart).
+# Als root im Container (= hv-mariadb): nur so ist die Liste lesbar; der
+# Client meldet sich über den Socket als root an (Passwort aus der Umgebung)
+ExecStartPost=podman exec -u 0 havora-mariadb sh /usr/local/sbin/havora-mariadb-accounts
+ExecReload=podman exec -u 0 havora-mariadb sh /usr/local/sbin/havora-mariadb-accounts
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=600
+# Sauber herunterfahren (InnoDB schreibt den Puffer), nicht nach 10 s abbrechen
+TimeoutStopSec=120
+MemoryHigh=384M
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,75 @@
+#!/bin/sh
+# Nutzer und Datenbanken der Module im gemeinsamen MariaDB (podman exec im
+# Container havora-mariadb: ExecStartPost nach jedem Start und ExecReload
+# nach jeder Änderung der Liste).
+#
+# Liste in /etc/havora/databases (havora apply, templates/databases.j2):
+# Zeilen "<name> <passwort>", # für Kommentare. Je Eintrag:
+# - Datenbank <name> (utf8mb4, utf8mb4_unicode_ci), falls nicht vorhanden
+# - Nutzer <name>@% mit dem Passwort, entsperrt; alle Rechte nur auf
+#   <name>.* (auch TRIGGER, ROUTINE), keine globalen: Ein Modul kommt nicht
+#   in die Datenbank eines anderen
+# - vermerkt in havora.accounts (Kennzeichen „von havora angelegt“)
+# Vermerkte Nutzer, die nicht mehr in der Liste stehen (Modul abgeschaltet
+# oder entfernt), bekommen ACCOUNT LOCK; ihre Daten bleiben.
+#
+# Passwörter stehen nie auf einer Kommandozeile: der Client liest das SQL
+# über stdin, root meldet sich mit MARIADB_ROOT_PASSWORD (mariadb.env) aus
+# einer Optionsdatei im Tmpfs an (0600, nur für diesen Lauf).
+set -eu
+list=${HAVORA_DATABASES:-/etc/havora/databases}
+umask 077
+cnf=$(mktemp)
+trap 'rm -f "$cnf"' EXIT
+printf '[client]\nuser=root\npassword="%s"\n' "$(printf '%s' "${MARIADB_ROOT_PASSWORD:?}" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')" >"$cnf"
+sql() { mariadb --defaults-extra-file="$cnf" --protocol=socket -N -B "$@"; }
+
+i=0
+until sql -e 'SELECT 1' >/dev/null 2>&1; do
+	i=$((i + 1))
+	[ "$i" -lt 60 ] || { echo "MariaDB nicht bereit" >&2; exit 1; }
+	sleep 1
+done
+
+sql <<'SQL'
+CREATE DATABASE IF NOT EXISTS havora CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS havora.accounts (name VARCHAR(64) NOT NULL PRIMARY KEY) ENGINE=InnoDB;
+SQL
+
+# Für einfache Anführungszeichen in SQL: \ und ' verdoppeln bzw. maskieren
+quote() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/''/g"; }
+
+wanted=""
+while read -r name password rest; do
+	case $name in '' | '#'*) continue ;; esac
+	if ! printf '%s\n' "$name" | grep -Eqx '[a-z][a-z0-9_]{0,30}'; then
+		echo "ungültiger Name in $list: $name" >&2
+		exit 1
+	fi
+	case $name in havora | mysql | sys | test | information_schema | performance_schema)
+		echo "reservierter Name in $list: $name" >&2
+		exit 1
+		;;
+	esac
+	if [ -z "$password" ] || [ -n "$rest" ]; then
+		echo "Zeile für $name: Passwort fehlt oder Leerzeichen" >&2
+		exit 1
+	fi
+	wanted="$wanted $name"
+	pw=$(quote "$password")
+	sql <<SQL
+CREATE DATABASE IF NOT EXISTS \`$name\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS '$name'@'%' IDENTIFIED BY '$pw';
+ALTER USER '$name'@'%' IDENTIFIED BY '$pw' ACCOUNT UNLOCK;
+GRANT ALL PRIVILEGES ON \`$name\`.* TO '$name'@'%';
+INSERT IGNORE INTO havora.accounts (name) VALUES ('$name');
+SQL
+	echo "Datenbank $name: bereit"
+done <"$list"
+
+# Vermerkte Nutzer ohne Eintrag sperren
+for r in $(sql -e "SELECT name FROM havora.accounts"); do
+	case " $wanted " in *" $r "*) continue ;; esac
+	sql -e "ALTER USER IF EXISTS '$r'@'%' ACCOUNT LOCK"
+	echo "Nutzer $r: gesperrt (kein aktives Modul)"
+done

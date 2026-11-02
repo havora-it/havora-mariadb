@@ -1,0 +1,75 @@
+#!/usr/bin/python3
+"""Dienst „MariaDB“ für havora status (module.yaml: status_checks).
+
+Nur, solange ein Modul eine Datenbank in MariaDB nennt (Liste vorhanden).
+Prüft nur lesend: MariaDB nimmt auf 127.0.0.1:3306 Verbindungen an
+(Begrüßung des MySQL-Protokolls, Version 10) und havora-mariadb ist aktiv
+beim Dienstnutzer hv-mariadb (der Abgleich der Datenbanken der Module ist
+Teil seines Starts; scheitert er, ist die Unit nicht aktiv). Ausgabe im
+Format des Checkmk-Local-Checks ohne Präfix.
+"""
+import os
+import socket
+import subprocess
+from pathlib import Path
+
+HOME = Path(os.environ.get("HAVORA_HOME", "/srv/hv/mariadb"))
+PORT = int(os.environ.get("HAVORA_MARIADB_PORT", "3306"))
+UNIT = "havora-mariadb.service"
+
+
+def databases():
+    """Namen aus der Liste der Datenbanken (ohne Passwörter auszuwerten), None ohne Liste."""
+    path = HOME / "accounts" / "databases"
+    if not path.exists():
+        return None
+    names = []
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            names.append(line.split()[0])
+    return names
+
+
+def greeting():
+    """Erstes Paket des Servers: 4 Byte Kopf, dann 10 (Protokoll) bzw. 0xff (Fehler)."""
+    with socket.create_connection(("127.0.0.1", PORT), timeout=5) as sock:
+        return sock.recv(128)
+
+
+def unit_active():
+    if "HAVORA_MARIADB_UNIT_STATE" in os.environ:
+        return os.environ["HAVORA_MARIADB_UNIT_STATE"] == "active"
+    result = subprocess.run(["systemctl", "--user", "-M", "hv-mariadb@", "is-active", UNIT],
+                            capture_output=True, text=True, timeout=20)
+    return result.stdout.strip() == "active"
+
+
+def main():
+    try:
+        names = databases()
+    except OSError as e:
+        print(f'3 "MariaDB" - Liste der Datenbanken nicht lesbar: {e}')
+        return
+    if names is None:
+        return
+    try:
+        packet = greeting()
+    except OSError as e:
+        print(f'2 "MariaDB" databases={len(names)} MariaDB auf 127.0.0.1:{PORT} nicht erreichbar: {e}')
+        return
+    if len(packet) < 5 or packet[4] != 10:
+        detail = packet[7:80].decode(errors="replace") if len(packet) > 4 and packet[4] == 0xFF else repr(packet[:20])
+        print(f'2 "MariaDB" databases={len(names)} MariaDB antwortet unerwartet ({detail})')
+        return
+    version = packet[5:].split(b"\0", 1)[0].decode(errors="replace")
+    if names and not unit_active():
+        print(f'2 "MariaDB" databases={len(names)} MariaDB {version} bereit, aber {UNIT} nicht aktiv: '
+              'Datenbanken der Module evtl. nicht angelegt (havora logs mariadb)')
+        return
+    text = ", ".join(names) if names else "keine"
+    print(f'0 "MariaDB" databases={len(names)} MariaDB {version} bereit, Datenbanken der Module: {text}')
+
+
+if __name__ == "__main__":
+    main()
