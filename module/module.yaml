@@ -2,7 +2,7 @@
 # kein PostgreSQL können (mailpiler, später EGroupware): rootless im
 # Container havora-mariadb des Dienstnutzers hv-mariadb, nur auf
 # 127.0.0.1:3306, und nur, solange ein aktives Modul eine Datenbank mit
-# engine: mariadb nennt (module.yaml: databases, havora-core >= 0.30.0).
+# engine: mariadb nennt (module.yaml: databases, havora-core >= 0.33.0).
 # Je Eintrag eigene Datenbank und eigener Nutzer mit dem Passwort
 # db_<name> (scripts/accounts im Container, beim Start und beim Neuladen,
 # jeweils bevor der Dienst als bereit gilt).

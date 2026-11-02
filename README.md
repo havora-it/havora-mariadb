@@ -16,13 +16,13 @@ Stand 0.1.0:
 | Home von `hv-mariadb`: Umgebung, Liste der Datenbanken, Podman-Speicher | `<pool>/hv/mariadb` → `/srv/hv/mariadb` |
 | Datenverzeichnis (`/var/lib/mysql` = `db/` im Dataset) | `<pool>/hv/mariadb/data` (recordsize 16K) |
 | Passwort von `root` (Secret `mariadb_root`) | `/srv/hv/mariadb/mariadb.env` (0600) |
-| Datenbanken aller aktiven Module mit Passwort (`mariadb_databases`, havora-core ≥ 0.30.0) | `/srv/hv/mariadb/accounts/databases` (0600) |
+| Datenbanken aller aktiven Module mit Passwort (`mariadb_databases`, havora-core ≥ 0.33.0) | `/srv/hv/mariadb/accounts/databases` (0600) |
 | Quadlet | `/etc/containers/systemd/users/<UID>/havora-mariadb.container` |
 | Dienst in `havora status`: „MariaDB“ (nur mit Datenbanken) | `module/bin/status` |
 
 ## Datenbanken der Module (Schnittstelle)
 
-Ein Modul nennt seine Datenbanken in `module.yaml` mit `engine: mariadb` und hängt von `mariadb` ab (havora-core ≥ 0.30.0, README von havora-core); im Paket `Depends: havora-mariadb`:
+Ein Modul nennt seine Datenbanken in `module.yaml` mit `engine: mariadb` und hängt von `mariadb` ab (havora-core ≥ 0.33.0, README von havora-core); im Paket `Depends: havora-mariadb`:
 
 ```yaml
 requires: [host, mariadb]
