@@ -1,3 +1,12 @@
+havora-mariadb (0.1.1) unstable; urgency=medium
+
+  * Keine 5-Minuten-Snapshots der Daten: mariadb/data mit
+    com.sun:auto-snapshot:frequent=false (Entscheidung Thorsten), stündlich
+    und seltener bleiben. Braucht havora-core 0.40.0 (havora snapshot
+    auto); apply setzt die Eigenschaft auch bei bestehenden Datasets.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 03 Nov 2026 12:00:00 +0100
+
 havora-mariadb (0.1.0) unstable; urgency=medium
 
   * Gemeinsames MariaDB 11.8 als eigenes Modul mariadb (ADR 0030):
