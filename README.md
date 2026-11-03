@@ -14,7 +14,7 @@ Stand 0.1.0:
 | Was | Wo |
 |---|---|
 | Home von `hv-mariadb`: Umgebung, Liste der Datenbanken, Podman-Speicher | `<pool>/hv/mariadb` → `/srv/hv/mariadb` |
-| Datenverzeichnis (`/var/lib/mysql` = `db/` im Dataset) | `<pool>/hv/mariadb/data` (recordsize 16K) |
+| Datenverzeichnis (`/var/lib/mysql` = `db/` im Dataset) | `<pool>/hv/mariadb/data` (recordsize 16K, ohne 5-Minuten-Snapshots) |
 | Passwort von `root` (Secret `mariadb_root`) | `/srv/hv/mariadb/mariadb.env` (0600) |
 | Datenbanken aller aktiven Module mit Passwort (`mariadb_databases`, havora-core ≥ 0.33.0) | `/srv/hv/mariadb/accounts/databases` (0600) |
 | Quadlet | `/etc/containers/systemd/users/<UID>/havora-mariadb.container` |
@@ -57,7 +57,7 @@ mariadb:
 
 ## Sicherung
 
-Replikation (bashclub-zsync) und Update-Snapshots erfassen `mariadb/data` wie jedes Dataset. Ein Snapshot des laufenden Servers ist absturzkonsistent: InnoDB schreibt jede Transaktion ins Redo-Log (`innodb_flush_log_at_trx_commit=1`), Daten und Redo-Log liegen im selben Dataset, ein ZFS-Snapshot ist atomar (auch über mehrere Datasets bei `havora snapshot`). Nach dem Zurückspielen läuft die Wiederherstellung wie nach einem Stromausfall. Ein Snapshot-Hook (`FLUSH TABLES WITH READ LOCK`) ist deshalb nicht nötig (ADR 0030); er würde alle Module während des Snapshots blockieren. Logische Dumps je Datenbank sind offen (wie bei PostgreSQL).
+Replikation (bashclub-zsync), Update-Snapshots und die regelmäßigen Snapshots von `havora snapshot auto` (havora-core >= 0.40.0) erfassen `mariadb/data` wie jedes Dataset, nur die 5-Minuten-Snapshots (`frequent`) nicht (`com.sun:auto-snapshot:frequent=false`): Eine Datenbank schreibt ständig, stündlich und seltener reicht. Ein Snapshot des laufenden Servers ist absturzkonsistent: InnoDB schreibt jede Transaktion ins Redo-Log (`innodb_flush_log_at_trx_commit=1`), Daten und Redo-Log liegen im selben Dataset, ein ZFS-Snapshot ist atomar (auch über mehrere Datasets bei `havora snapshot`). Nach dem Zurückspielen läuft die Wiederherstellung wie nach einem Stromausfall. Ein Snapshot-Hook (`FLUSH TABLES WITH READ LOCK`) ist deshalb nicht nötig (ADR 0030); er würde alle Module während des Snapshots blockieren. Logische Dumps je Datenbank sind offen (wie bei PostgreSQL).
 
 ## Bauen und testen
 

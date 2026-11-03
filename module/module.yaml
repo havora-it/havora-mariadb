@@ -17,8 +17,11 @@ datasets:
   - name: mariadb
   # Datenverzeichnis (/var/lib/mysql im Container, darin db/): InnoDB-Seiten
   # zu 16K, kleine zufällige Schreibzugriffe
+  # Ohne 5-Minuten-Snapshots (frequent) von havora snapshot auto (havora-core
+  # >= 0.40.0, Entscheidung Thorsten): Datenbanken schreiben ständig, stündlich
+  # und seltener reicht
   - name: mariadb/data
-    properties: {recordsize: 16K}
+    properties: {recordsize: 16K, "com.sun:auto-snapshot:frequent": "false"}
 requires: [host]
 secrets:
   # root (nur im Container, für den Abgleich der Nutzer)
