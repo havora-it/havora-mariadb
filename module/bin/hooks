@@ -1,0 +1,131 @@
+#!/usr/bin/python3
+"""Hooks von havora-mariadb (havora-core >= 0.50.0).
+
+rotate (havora secret rotate, Secret mariadb_root, rotate: hook):
+  prepare  ALTER USER root (alle Hosts) auf den neuen Wert, angemeldet mit
+           dem alten; rollback zurück (angemeldet mit dem neuen, sonst dem
+           alten); commit nichts. Läuft MariaDB nicht, scheitert prepare:
+           das Datenverzeichnis behielte sonst das alte Passwort.
+release (havora module purge eines anderen Moduls): je Datenbank mit
+  engine mariadb, die in havora.accounts vermerkt ist (scripts/accounts):
+  Verbindungen des Nutzers beenden, DROP DATABASE, DROP USER, Vermerk
+  löschen. Läuft MariaDB nicht: Exit 75 (havora-core holt es nach).
+
+Passwörter stehen nie auf einer Kommandozeile: der Client im Container
+liest das Anmeldepasswort als erste Zeile von stdin (MYSQL_PWD), dann SQL.
+"""
+import json
+import os
+import pwd
+import re
+import subprocess
+import sys
+
+USER = os.environ.get("HAVORA_MARIADB_USER", "hv-mariadb")
+CONTAINER = "havora-mariadb"
+LATER = 75
+SHELL = 'IFS= read -r MYSQL_PWD; export MYSQL_PWD; exec mariadb -uroot --protocol=socket -N -B'
+
+
+def podman(*args, data=None):
+    uid = pwd.getpwnam(USER).pw_uid
+    argv = ["runuser", "-u", USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "podman", *args]
+    return subprocess.run(argv, input=data, capture_output=True, text=True, cwd="/")
+
+
+def running():
+    run = podman("container", "inspect", "-f", "{{.State.Running}}", CONTAINER)
+    return run.returncode == 0 and run.stdout.strip() == "true"
+
+
+def sql(password, text):
+    """SQL als root im Container; (Exit-Code, Ausgabe)."""
+    run = podman("exec", "-i", CONTAINER, "sh", "-c", SHELL, data=f"{password}\n{text}")
+    return run.returncode, (run.stdout + run.stderr).strip()
+
+
+def literal(value):
+    return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def root_password():
+    home = os.environ.get("HAVORA_HOME", "/srv/hv/mariadb")
+    for line in open(f"{home}/mariadb.env").read().splitlines():
+        if line.startswith("MARIADB_ROOT_PASSWORD="):
+            return line.split("=", 1)[1]
+    raise SystemExit("mariadb.env: MARIADB_ROOT_PASSWORD fehlt")
+
+
+def rotate(data):
+    phase = os.environ.get("HAVORA_PHASE")
+    if data["secret"] != "mariadb_root" or phase == "commit":
+        return
+    if phase == "prepare":
+        target, logins = data["new"], [data["old"], data["new"]]
+    elif phase == "rollback":
+        target, logins = data["old"], [data["new"], data["old"]]
+    else:
+        raise SystemExit(f"unbekannte Phase {phase}")
+    if not running():
+        if phase == "rollback":
+            print(f"{CONTAINER} läuft nicht, nichts zurückzusetzen")
+            return
+        raise SystemExit(f"{CONTAINER} läuft nicht: root-Passwort lässt sich nicht ändern")
+    errors = []
+    for login in logins:
+        code, hosts = sql(login, "SELECT Host FROM mysql.user WHERE User = 'root';\n")
+        if code != 0:
+            errors.append(hosts)
+            continue
+        statements = "".join(f"ALTER USER 'root'@{literal(h)} IDENTIFIED BY {literal(target)};\n"
+                             for h in hosts.splitlines() if h)
+        code, out = sql(login, statements)
+        if code != 0:
+            raise SystemExit(f"ALTER USER root scheiterte: {out}")
+        print(f"Passwort von root gesetzt ({phase})")
+        return
+    raise SystemExit(f"Anmeldung als root scheiterte: {errors[-1]}")
+
+
+def release(data):
+    names = [d["name"] for d in data.get("databases", []) if d.get("engine") == "mariadb"]
+    if not names:
+        return
+    if not running():
+        print(f"{CONTAINER} läuft nicht, später erneut")
+        sys.exit(LATER)
+    password = root_password()
+    for name in names:
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,30}", name):
+            raise SystemExit(f"ungültiger Name {name!r}")
+        code, out = sql(password, f"SELECT 1 FROM havora.accounts WHERE name = {literal(name)};\n")
+        if code != 0:
+            raise SystemExit(f"Vermerk für {name} nicht prüfbar: {out}")
+        if out.strip() != "1":
+            print(f"Nutzer {name}: nicht von havora angelegt, bleibt")
+            continue
+        kill = (f"SELECT CONCAT('KILL CONNECTION ', id, ';') FROM information_schema.processlist "
+                f"WHERE user = {literal(name)};\n")
+        code, out = sql(password, kill)
+        statements = out + "\n" if code == 0 and out else ""
+        statements += (f"DROP DATABASE IF EXISTS `{name}`;\nDROP USER IF EXISTS {literal(name)}@'%';\n"
+                       f"DELETE FROM havora.accounts WHERE name = {literal(name)};\n")
+        code, out = sql(password, statements)
+        if code != 0:
+            raise SystemExit(f"Datenbank {name} nicht gelöscht: {out}")
+        print(f"Datenbank und Nutzer {name} gelöscht (Modul {data['module']})")
+
+
+def main():
+    hook = os.environ.get("HAVORA_HOOK")
+    data = json.loads(sys.stdin.readline())
+    if hook == "rotate":
+        rotate(data)
+    elif hook == "release":
+        release(data)
+    else:
+        raise SystemExit(f"unbekannter Hook {hook}")
+
+
+if __name__ == "__main__":
+    main()

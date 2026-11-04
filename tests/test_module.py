@@ -52,7 +52,7 @@ def test_module_contract():
     assert META["user"] == "hv-mariadb" and META["requires"] == ["host"]
     datasets = {d["name"]: d.get("properties", {}) for d in META["datasets"]}
     assert datasets == {"mariadb": {}, "mariadb/data": {"recordsize": "16K", "com.sun:auto-snapshot:frequent": "false"}}
-    assert META["secrets"] == [{"name": "mariadb_root", "type": "password"}]
+    assert META["secrets"] == [{"name": "mariadb_root", "type": "password", "rotate": "hook"}]
     assert {e["template"] for e in META["files"]} == {p.name for p in (MODULE / "templates").iterdir()}
     assert {q["file"] for q in META["quadlets"]} == {p.name for p in (MODULE / "quadlet").iterdir()}
     files = {e["template"]: e for e in META["files"]}
