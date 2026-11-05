@@ -81,6 +81,12 @@ def test_schema_defaults():
 def test_databases_file():
     lines = [line for line in render("databases.j2").splitlines() if line and not line.startswith("#")]
     assert lines == ["piler geheim-db_piler", "egw geheim-db_egw"]
+    # Laufzeitkonto (havora-core >= 0.51.0); ältere Kerne liefern die Felder nicht
+    runtime = [dict(DATABASES[0], runtime_user="piler_runtime", runtime_secret="db_piler_runtime"),
+               dict(DATABASES[1], runtime_user=None, runtime_secret=None)]
+    lines = [line for line in render("databases.j2", mariadb_databases=runtime).splitlines()
+             if line and not line.startswith("#")]
+    assert lines == ["piler geheim-db_piler piler_runtime geheim-db_piler_runtime", "egw geheim-db_egw"]
     assert [line for line in render("databases.j2", mariadb_databases=[]).splitlines()
             if not line.startswith("#")] == []
     env = render("mariadb.env.j2")
@@ -115,6 +121,16 @@ def test_accounts_script_syntax_and_rules():
     # Passwort nie auf einer Kommandozeile, Rechte nur auf die eigene Datenbank
     assert "--defaults-extra-file" in text and not re.search(r"\bmariadb\b[^\n]* (-p|--password)", text)
     assert "GRANT ALL PRIVILEGES ON \\`$name\\`.* TO '$name'@'%'" in text
+    # Laufzeitkonto: nur Daten, nichts am Schema; alles Übrige ausdrücklich entzogen
+    granted = re.search(r'^RUNTIME_PRIVILEGES="(.*)"$', text, re.M).group(1).split(", ")
+    revoked = re.search(r'^RUNTIME_REVOKED="(.*)"$', text, re.M).group(1).split(", ")
+    assert granted == ["SELECT", "INSERT", "UPDATE", "DELETE", "CREATE TEMPORARY TABLES", "LOCK TABLES", "EXECUTE",
+                       "SHOW VIEW"]
+    for forbidden in ("DROP", "ALTER", "TRIGGER", "CREATE", "INDEX", "CREATE ROUTINE", "ALTER ROUTINE", "EVENT",
+                      "DELETE HISTORY", "GRANT OPTION", "CREATE VIEW", "REFERENCES"):
+        assert forbidden in revoked and forbidden not in granted
+    assert "GRANT $RUNTIME_PRIVILEGES ON \\`$name\\`.* TO '$runtime'@'%'" in text
+    assert text.index("GRANT $RUNTIME_PRIVILEGES") < text.index("REVOKE $RUNTIME_REVOKED")
     assert "ACCOUNT LOCK" in text and "ACCOUNT UNLOCK" in text
     for reserved in ("havora", "mysql", "information_schema", "performance_schema"):
         assert reserved in text
@@ -133,10 +149,15 @@ def run_accounts_rejects(tmp_path, content):
 
 
 def test_accounts_rejects_bad_lines(tmp_path):
-    ok = run_accounts_rejects(tmp_path, "# Kommentar\npiler geheim\n")
+    ok = run_accounts_rejects(tmp_path, "# Kommentar\npiler geheim\negw geheim egw_runtime lauf\n")
     assert ok.returncode == 0 and "Datenbank piler: bereit" in ok.stdout
+    assert "Datenbank egw: Laufzeitkonto egw_runtime bereit" in ok.stdout
+    assert "piler_runtime" not in ok.stdout
     for bad, text in (("Piler x\n", "ungültiger Name"), ("mysql x\n", "reservierter Name"),
-                      ("piler\n", "Passwort fehlt"), ("piler a b\n", "Passwort fehlt")):
+                      ("piler\n", "Passwort fehlt"), ("piler a b c d\n", "Passwort fehlt"),
+                      ("piler a b\n", "Laufzeitkonto muss piler_runtime heißen"),
+                      ("piler a root x\n", "Laufzeitkonto muss piler_runtime heißen"),
+                      ("piler a piler_runtime\n", "Laufzeitkonto muss piler_runtime heißen")):
         result = run_accounts_rejects(tmp_path, bad)
         assert result.returncode != 0 and text in result.stderr, (bad, result.stderr)
     # Optionsdatei mit dem Passwort ist danach weg

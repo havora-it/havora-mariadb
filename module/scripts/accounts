@@ -4,11 +4,18 @@
 # nach jeder Änderung der Liste).
 #
 # Liste in /etc/havora/databases (havora apply, templates/databases.j2):
-# Zeilen "<name> <passwort>", # für Kommentare. Je Eintrag:
+# Zeilen "<name> <passwort> [<name>_runtime <passwort>]", # für
+# Kommentare. Je Eintrag:
 # - Datenbank <name> (utf8mb4, utf8mb4_unicode_ci), falls nicht vorhanden
 # - Nutzer <name>@% mit dem Passwort, entsperrt; alle Rechte nur auf
 #   <name>.* (auch TRIGGER, ROUTINE), keine globalen: Ein Modul kommt nicht
-#   in die Datenbank eines anderen
+#   in die Datenbank eines anderen. Für Einrichtung und Migrationen
+# - optional Laufzeitkonto <name>_runtime@% (module.yaml: databases mit
+#   runtime_account, havora-core >= 0.51.0): nur RUNTIME_PRIVILEGES auf
+#   <name>.*, alle übrigen dort ausdrücklich entzogen (REVOKE nach dem
+#   GRANT, ohne Lücke im Betrieb). Ohne DROP (auch kein TRUNCATE), ALTER,
+#   TRIGGER, CREATE, Routinen, Events, DELETE HISTORY: Die Anwendung kann
+#   Schutz-Trigger des Eigentümers weder entfernen noch umgehen
 # - vermerkt in havora.accounts (Kennzeichen „von havora angelegt“)
 # Vermerkte Nutzer, die nicht mehr in der Liste stehen (Modul abgeschaltet
 # oder entfernt), bekommen ACCOUNT LOCK; ihre Daten bleiben.
@@ -36,11 +43,16 @@ CREATE DATABASE IF NOT EXISTS havora CHARACTER SET utf8mb4 COLLATE utf8mb4_unico
 CREATE TABLE IF NOT EXISTS havora.accounts (name VARCHAR(64) NOT NULL PRIMARY KEY) ENGINE=InnoDB;
 SQL
 
+# Rechte des Laufzeitkontos auf <name>.* und die dort entzogenen (alle
+# übrigen Rechte auf Datenbankebene)
+RUNTIME_PRIVILEGES="SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW"
+RUNTIME_REVOKED="CREATE, DROP, REFERENCES, INDEX, ALTER, CREATE VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER, DELETE HISTORY, GRANT OPTION"
+
 # Für einfache Anführungszeichen in SQL: \ und ' verdoppeln bzw. maskieren
 quote() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/''/g"; }
 
 wanted=""
-while read -r name password rest; do
+while read -r name password runtime runtime_password rest; do
 	case $name in '' | '#'*) continue ;; esac
 	if ! printf '%s\n' "$name" | grep -Eqx '[a-z][a-z0-9_]{0,30}'; then
 		echo "ungültiger Name in $list: $name" >&2
@@ -55,6 +67,10 @@ while read -r name password rest; do
 		echo "Zeile für $name: Passwort fehlt oder Leerzeichen" >&2
 		exit 1
 	fi
+	if [ -n "$runtime" ] && { [ "$runtime" != "${name}_runtime" ] || [ -z "$runtime_password" ]; }; then
+		echo "Zeile für $name: Laufzeitkonto muss ${name}_runtime heißen und ein Passwort haben" >&2
+		exit 1
+	fi
 	wanted="$wanted $name"
 	pw=$(quote "$password")
 	sql <<SQL
@@ -64,6 +80,18 @@ ALTER USER '$name'@'%' IDENTIFIED BY '$pw' ACCOUNT UNLOCK;
 GRANT ALL PRIVILEGES ON \`$name\`.* TO '$name'@'%';
 INSERT IGNORE INTO havora.accounts (name) VALUES ('$name');
 SQL
+	if [ -n "$runtime" ]; then
+		wanted="$wanted $runtime"
+		pw=$(quote "$runtime_password")
+		sql <<SQL
+CREATE USER IF NOT EXISTS '$runtime'@'%' IDENTIFIED BY '$pw';
+ALTER USER '$runtime'@'%' IDENTIFIED BY '$pw' ACCOUNT UNLOCK;
+GRANT $RUNTIME_PRIVILEGES ON \`$name\`.* TO '$runtime'@'%';
+REVOKE $RUNTIME_REVOKED ON \`$name\`.* FROM '$runtime'@'%';
+INSERT IGNORE INTO havora.accounts (name) VALUES ('$runtime');
+SQL
+		echo "Datenbank $name: Laufzeitkonto $runtime bereit"
+	fi
 	echo "Datenbank $name: bereit"
 done <"$list"
 

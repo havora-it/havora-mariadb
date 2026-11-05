@@ -72,6 +72,35 @@ def test_release_only_havora_accounts(hooks, monkeypatch, capsys):
     assert "Nutzer fremd: nicht von havora angelegt, bleibt" in capsys.readouterr().out
 
 
+def test_release_runtime_account(hooks, monkeypatch, capsys):
+    """Laufzeitkonto (havora-core >= 0.51.0) mit löschen, wenn vermerkt."""
+    module, calls, answers = hooks
+    answers["name = 'piler_runtime'"] = (0, "1")
+    answers["name = 'piler'"] = (0, "1")
+    run(module, monkeypatch, "release", {"module": "archive", "databases": [
+        {"name": "piler", "engine": "mariadb", "runtime_user": "piler_runtime"}]})
+    texts = [t for _, t in calls]
+    kill = next(t for t in texts if "processlist" in t)
+    assert "user = 'piler'" in kill and "user = 'piler_runtime'" in kill
+    drop = next(t for t in texts if "DROP DATABASE" in t)
+    assert "DROP USER IF EXISTS 'piler'@'%';" in drop and "DROP USER IF EXISTS 'piler_runtime'@'%';" in drop
+    assert "DELETE FROM havora.accounts WHERE name = 'piler_runtime';" in drop
+    assert "Datenbank und Nutzer piler, piler_runtime gelöscht (Modul archive)" in capsys.readouterr().out
+
+
+def test_release_runtime_account_not_registered_or_invalid(hooks, monkeypatch):
+    module, calls, answers = hooks
+    answers["name = 'piler_runtime'"] = (0, "")
+    answers["name = 'piler'"] = (0, "1")
+    run(module, monkeypatch, "release", {"module": "archive", "databases": [
+        {"name": "piler", "engine": "mariadb", "runtime_user": "piler_runtime"}]})
+    drop = next(t for _, t in calls if "DROP DATABASE" in t)
+    assert "piler_runtime" not in drop
+    with pytest.raises(SystemExit, match="ungültiges Laufzeitkonto"):
+        run(module, monkeypatch, "release", {"module": "archive", "databases": [
+            {"name": "piler", "engine": "mariadb", "runtime_user": "root"}]})
+
+
 def test_release_later_when_stopped(hooks, monkeypatch):
     module, calls, _ = hooks
     monkeypatch.setattr(module, "running", lambda: False)
