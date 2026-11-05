@@ -29,7 +29,8 @@ SHELL = 'IFS= read -r MYSQL_PWD; export MYSQL_PWD; exec mariadb -uroot --protoco
 
 def podman(*args, data=None):
     uid = pwd.getpwnam(USER).pw_uid
-    argv = ["runuser", "-u", USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "podman", *args]
+    argv = ["runuser", "-u", USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus", "podman", *args]
     return subprocess.run(argv, input=data, capture_output=True, text=True, cwd="/")
 
 
