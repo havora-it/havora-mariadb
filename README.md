@@ -4,10 +4,11 @@ Repo `freehold-mariadb` (interner Codename, siehe `freehold-docs/architektur/rep
 
 Gemeinsames MariaDB von Havora Workspace für Anwendungen, die kein PostgreSQL können (mailpiler in havora-archive, später EGroupware), Modul `mariadb` für `havora` (ADR 0030: Datenbanken als eigene Module). Image `havora-mariadb/mariadb` aus `freehold-images` (offizielles `mariadb`, Linie 11.8 LTS).
 
-Stand 0.1.0:
+Stand 0.3.0:
 - MariaDB 11.8 läuft rootless im Container `havora-mariadb` des Dienstnutzers `hv-mariadb`, nur auf `127.0.0.1:3306`, und nur, solange ein aktives Modul eine Datenbank mit `engine: mariadb` nennt.
 - Jedes Modul bekommt seine eigene Datenbank mit eigenem Nutzer und eigenem Passwort; fremde Datenbanken sind ihm verschlossen.
 - Aktiv, sobald das Paket installiert ist (Basismodul, Abhängigkeit des nutzenden Moduls); ohne Datenbanken kein Container.
+- Auf Wunsch je Datenbank ein Laufzeitkonto ohne Rechte am Schema (Löschschutz per Trigger, z. B. Mailarchiv).
 
 ## Was `havora apply` einrichtet
 
@@ -33,6 +34,7 @@ databases: [{name: piler, engine: mariadb}]
 - **Warum `databases` mit `engine` statt eines eigenen Schlüssels** (z. B. `mariadb_databases` in module.yaml): ein Vertrag für Namen, Secrets, `database()` und die Prüfungen (doppelte Namen, Secrets nicht in `secrets.yaml`), eine Stelle für spätere Erweiterungen (Dumps, Rechte). Die Templates sehen trotzdem getrennte Listen: `databases` nur PostgreSQL (so sehen ältere havora-db-Pakete nie MariaDB-Datenbanken), `mariadb_databases` nur MariaDB.
 - Abgeglichen wird mit `scripts/accounts` per `podman exec -u 0` im Container: als `ExecStartPost` nach jedem Start (der Dienst gilt erst danach als bereit, Module starten also nie vor ihren Datenbanken) und als `ExecReload`, wenn sich die Liste ändert.
 - Je Eintrag: Datenbank `<name>` (`utf8mb4`, `utf8mb4_unicode_ci`), Nutzer `<name>@%` mit Passwort, `GRANT ALL` nur auf `<name>.*` (also auch `TRIGGER`, Routinen, Indizes – mailpiler legt Trigger für den Schutz der Aufbewahrung an), keine globalen Rechte. Vermerkt in `havora.accounts`.
+- **Laufzeitkonto** (ab 0.3.0, havora-core ≥ 0.51.0, optional): Mit `{name: piler, engine: mariadb, runtime_account: true}` in `module.yaml` kommt ein zweites Konto `piler_runtime@%` dazu (Passwort `db_piler_runtime`, von `havora apply` erzeugt). Rechte nur auf `piler.*`: `SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW`. Alle übrigen Rechte auf Datenbankebene werden dort nach dem `GRANT` ausdrücklich entzogen (`CREATE, DROP, REFERENCES, INDEX, ALTER, CREATE VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER, DELETE HISTORY, GRANT OPTION`), auch wenn jemand sie von Hand vergeben hat; ohne Lücke im Betrieb. Damit kann die Anwendung Schutz-Trigger weder löschen (`DROP TRIGGER`) noch umgehen (`TRUNCATE` braucht `DROP`, `RENAME`/`ALTER TABLE`, eigene Routinen, Events). Der Nutzer `piler` behält `ALL` und dient nur Einrichtung und Migrationen (Tabellen, Trigger anlegen); das Modul gibt der Anwendung nur das Laufzeitkonto (`database()`: `runtime_user`, `runtime_password`). Zeile in der Liste: `<name> <passwort> <name>_runtime <passwort>`. Fällt `runtime_account` weg, wird das Konto gesperrt (wie unten). Ohne `runtime_account` und mit älterem havora-core bleibt alles wie bisher.
 - Vermerkte Nutzer, die kein aktives Modul mehr nennt, bekommen `ACCOUNT LOCK`; die Daten bleiben. Kommt das Modul zurück, entsperrt der Abgleich den Nutzer und setzt das Passwort neu.
 - Reserviert: `havora`, `mysql`, `sys`, `test`, `information_schema`, `performance_schema`.
 - Passwörter stehen nie auf einer Kommandozeile: SQL über stdin, `root` über eine Optionsdatei im Tmpfs (0600, nach dem Lauf gelöscht).
@@ -46,6 +48,8 @@ databases: [{name: piler, engine: mariadb}]
 - Healthcheck `healthcheck.sh --connect --innodb_initialized` (Nutzer `healthcheck@localhost`, legt der Entrypoint bei der Einrichtung an), `Notify=healthy`, `HealthOnFailure=kill`, `Restart=on-failure`, `RestartSec=10s`; `MemoryHigh=384M`, `MemoryMax=512M`; `TimeoutStopSec=120`.
 
 Lokal geprüft (2026-11-02, podman, `mariadb:11.8.9`): Einrichtung als UID 999 mit `--read-only` und ohne Capabilities, healthy; Abgleich mit Passwort mit `'` und `\`, Trigger anlegen als Modulnutzer, kein Zugriff auf fremde Datenbank, Sperren und Entsperren, Passwortwechsel, Neustart mit vorhandenen Daten.
+
+Laufzeitkonto lokal geprüft (2026-11-05, podman, `mariadb:11.8`): `scripts/accounts` und `bin/hooks release` gegen ein echtes MariaDB. Laufzeitkonto: `INSERT/SELECT/UPDATE/DELETE` und temporäre Tabellen gehen; Trigger des Schema-Kontos blockieren Löschen in der Frist und Verkürzen der Frist; `DROP TRIGGER`, `TRUNCATE`, `DROP TABLE`, `ALTER TABLE`, `RENAME TABLE`, `CREATE TABLE`, `CREATE PROCEDURE` und fremde Datenbank verweigert. Von Hand vergebene `DROP, TRIGGER, ALTER` entzieht der nächste Abgleich; ohne `runtime_account` wird das Konto gesperrt; `release` löscht Datenbank, beide Nutzer und Vermerke.
 
 ## Antwortdatei
 
@@ -71,6 +75,6 @@ Image-Test: `freehold-images/tests/havora-mariadb/mariadb.sh`. E2E zusammen mit 
 
 - Logische Dumps (`mariadb-dump`) je Datenbank als Timer, Wiederherstellung einzelner Datenbanken.
 - Wechsel der Linie (11.8 → nächste LTS) als geführter Ablauf.
-- Rechte feiner als `ALL` auf die eigene Datenbank (z. B. ein Nutzer ohne `DROP`/`TRIGGER` für den laufenden Betrieb und ein zweiter für die Einrichtung), falls ein Modul das braucht (mailpiler: Trigger schützen die Aufbewahrung nur gegen die Anwendung, nicht gegen den Eigentümer der Datenbank).
+- Restrisiko Laufzeitkonto: Wer das Passwort des Schema-Kontos `<name>` (oder `root`) hat, kann Trigger weiterhin entfernen; das Modul darf es deshalb nicht in die Konfiguration der Anwendung schreiben. Schutz dagegen nur über Snapshots und das Replikat ohne Löschrecht.
 
 Lizenz: AGPL-3.0-or-later.
