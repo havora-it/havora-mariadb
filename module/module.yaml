@@ -25,7 +25,13 @@ datasets:
 requires: [host]
 secrets:
   # root (nur im Container, für den Abgleich der Nutzer)
-  - {name: mariadb_root, type: password}
+  # havora secret rotate setzt es per bin/hooks im laufenden MariaDB um
+  - {name: mariadb_root, type: password, rotate: hook}
+# havora-core >= 0.50.0: rotate (mariadb_root), release (Datenbank und
+# Nutzer eines mit havora module purge entfernten Moduls löschen)
+hooks:
+  rotate: bin/hooks
+  release: bin/hooks
 healthchecks: [havora-mariadb]
 status_checks:
   # MariaDB erreichbar, Nutzer und Datenbanken der Module angelegt

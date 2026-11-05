@@ -1,3 +1,15 @@
+havora-mariadb (0.2.0) unstable; urgency=medium
+
+  * Hooks für havora-core 0.50.0 (bin/hooks): rotate setzt mariadb_root im
+    laufenden MariaDB um (havora secret rotate, rotate: hook, mit
+    Rückfall), release löscht nach havora module purge Datenbank und
+    Nutzer des entfernten Moduls (nur in havora.accounts vermerkte).
+    podman exec aus den Hooks mit DBUS_SESSION_BUS_ADDRESS (sonst
+    scheitert es an den cgroup-Rechten, VM-Test 2026-11-05).
+    Braucht havora-core >= 0.50.0.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Thu, 05 Nov 2026 03:45:00 +0100
+
 havora-mariadb (0.1.1) unstable; urgency=medium
 
   * Keine 5-Minuten-Snapshots der Daten: mariadb/data mit
