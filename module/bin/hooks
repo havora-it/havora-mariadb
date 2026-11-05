@@ -9,7 +9,9 @@ rotate (havora secret rotate, Secret mariadb_root, rotate: hook):
 release (havora module purge eines anderen Moduls): je Datenbank mit
   engine mariadb, die in havora.accounts vermerkt ist (scripts/accounts):
   Verbindungen des Nutzers beenden, DROP DATABASE, DROP USER, Vermerk
-  löschen. Läuft MariaDB nicht: Exit 75 (havora-core holt es nach).
+  löschen; ebenso das Laufzeitkonto (runtime_user, havora-core >= 0.51.0),
+  wenn es vermerkt ist. Läuft MariaDB nicht: Exit 75 (havora-core holt es
+  nach).
 
 Passwörter stehen nie auf einer Kommandozeile: der Client im Container
 liest das Anmeldepasswort als erste Zeile von stdin (MYSQL_PWD), dann SQL.
@@ -96,25 +98,36 @@ def release(data):
         print(f"{CONTAINER} läuft nicht, später erneut")
         sys.exit(LATER)
     password = root_password()
+    runtime = {d["name"]: d.get("runtime_user") for d in data.get("databases", []) if d.get("engine") == "mariadb"}
     for name in names:
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,30}", name):
             raise SystemExit(f"ungültiger Name {name!r}")
-        code, out = sql(password, f"SELECT 1 FROM havora.accounts WHERE name = {literal(name)};\n")
-        if code != 0:
-            raise SystemExit(f"Vermerk für {name} nicht prüfbar: {out}")
-        if out.strip() != "1":
+        extra = runtime.get(name)
+        if extra and extra != f"{name}_runtime":
+            raise SystemExit(f"ungültiges Laufzeitkonto {extra!r} für {name}")
+        if not registered(password, name):
             print(f"Nutzer {name}: nicht von havora angelegt, bleibt")
             continue
-        kill = (f"SELECT CONCAT('KILL CONNECTION ', id, ';') FROM information_schema.processlist "
-                f"WHERE user = {literal(name)};\n")
+        users = [name] + ([extra] if extra and registered(password, extra) else [])
+        kill = "".join(f"SELECT CONCAT('KILL CONNECTION ', id, ';') FROM information_schema.processlist "
+                       f"WHERE user = {literal(u)};\n" for u in users)
         code, out = sql(password, kill)
         statements = out + "\n" if code == 0 and out else ""
-        statements += (f"DROP DATABASE IF EXISTS `{name}`;\nDROP USER IF EXISTS {literal(name)}@'%';\n"
-                       f"DELETE FROM havora.accounts WHERE name = {literal(name)};\n")
+        statements += f"DROP DATABASE IF EXISTS `{name}`;\n"
+        statements += "".join(f"DROP USER IF EXISTS {literal(u)}@'%';\n"
+                              f"DELETE FROM havora.accounts WHERE name = {literal(u)};\n" for u in users)
         code, out = sql(password, statements)
         if code != 0:
             raise SystemExit(f"Datenbank {name} nicht gelöscht: {out}")
-        print(f"Datenbank und Nutzer {name} gelöscht (Modul {data['module']})")
+        print(f"Datenbank und Nutzer {', '.join(users)} gelöscht (Modul {data['module']})")
+
+
+def registered(password, user):
+    """Nutzer in havora.accounts vermerkt (von havora angelegt)?"""
+    code, out = sql(password, f"SELECT 1 FROM havora.accounts WHERE name = {literal(user)};\n")
+    if code != 0:
+        raise SystemExit(f"Vermerk für {user} nicht prüfbar: {out}")
+    return out.strip() == "1"
 
 
 def main():

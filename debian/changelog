@@ -1,3 +1,16 @@
+havora-mariadb (0.3.0) unstable; urgency=medium
+
+  * Laufzeitkonto je Datenbank (module.yaml: databases mit runtime_account,
+    havora-core >= 0.51.0): <name>_runtime nur mit SELECT, INSERT, UPDATE,
+    DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW auf
+    <name>.*; alle übrigen Rechte dort ausdrücklich entzogen (kein DROP,
+    TRUNCATE, ALTER, TRIGGER, CREATE, Routinen, Events, DELETE HISTORY).
+    Der Nutzer <name> behält ALL für Einrichtung und Migrationen. Ohne den
+    Schalter bzw. mit älterem havora-core unverändert.
+  * release löscht auch das Laufzeitkonto, wenn es vermerkt ist.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Thu, 05 Nov 2026 14:00:00 +0100
+
 havora-mariadb (0.2.0) unstable; urgency=medium
 
   * Hooks für havora-core 0.50.0 (bin/hooks): rotate setzt mariadb_root im
