@@ -10,7 +10,7 @@ name: mariadb
 package: havora-mariadb
 # Aktiv, sobald das Paket installiert ist (Abhängigkeit eines Moduls); der
 # Container läuft trotzdem nur mit Datenbanken (mariadb_databases)
-tier: base
+tier: standard
 user: hv-mariadb
 datasets:
   # Home: Umgebung, Konfiguration, Liste der Datenbanken, Podman-Speicher
