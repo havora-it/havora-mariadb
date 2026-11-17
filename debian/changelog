@@ -1,3 +1,10 @@
+havora-mariadb (0.4.0) unstable; urgency=medium
+
+  * module.yaml: tier standard (Standard, ADR 0045) statt base.
+  * Depends: havora-core (>= 0.138.0) für die neuen Werte von tier.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 16 Nov 2026 10:58:52 +0100
+
 havora-mariadb (0.3.0) unstable; urgency=medium
 
   * Laufzeitkonto je Datenbank (module.yaml: databases mit runtime_account,
