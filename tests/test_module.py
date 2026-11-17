@@ -48,7 +48,7 @@ def parse(text):
 
 
 def test_module_contract():
-    assert META["name"] == "mariadb" and META["package"] == "havora-mariadb" and META["tier"] == "base"
+    assert META["name"] == "mariadb" and META["package"] == "havora-mariadb" and META["tier"] == "standard"
     assert META["user"] == "hv-mariadb" and META["requires"] == ["host"]
     datasets = {d["name"]: d.get("properties", {}) for d in META["datasets"]}
     assert datasets == {"mariadb": {}, "mariadb/data": {"recordsize": "16K", "com.sun:auto-snapshot:frequent": "false"}}
